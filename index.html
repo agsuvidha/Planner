@@ -97,7 +97,20 @@
     s.people.forEach(function(p){if(!p.days)p.days={};if(!p.entries)p.entries=[];});
     return s;
   }
-  function save(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){}}
+  var METAKEY='planner-meta-v1';
+  function getMeta(){try{return JSON.parse(localStorage.getItem(METAKEY))||{};}catch(e){return {};}}
+  function setMeta(m){try{localStorage.setItem(METAKEY,JSON.stringify(m));}catch(e){}}
+  // second copy of the data in IndexedDB, used to recover if browser storage is cleared
+  function idb(cb){try{var r=indexedDB.open('planner-db',1);r.onupgradeneeded=function(){r.result.createObjectStore('kv');};r.onsuccess=function(){cb(r.result);};r.onerror=function(){cb(null);};}catch(e){cb(null);}}
+  function idbPut(k,v){idb(function(db){if(!db)return;try{db.transaction('kv','readwrite').objectStore('kv').put(v,k);}catch(e){}});}
+  function idbDel(k){idb(function(db){if(!db)return;try{db.transaction('kv','readwrite').objectStore('kv').delete(k);}catch(e){}});}
+  function idbGet(k,cb){idb(function(db){if(!db)return cb(null);try{var q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=function(){cb(q.result||null);};q.onerror=function(){cb(null);};}catch(e){cb(null);}});}
+  function save(){
+    var j=JSON.stringify(state);
+    try{localStorage.setItem(KEY,j);}catch(e){}
+    idbPut(KEY,j);
+    var m=getMeta();m.changed=Date.now();setMeta(m);
+  }
   var state=load(), cur=0, view='cal', vm=null, sel=null;
 
   // ---------- dates
@@ -129,7 +142,7 @@
 
   // ---------- PIN lock
   var cfg=null; try{cfg=JSON.parse(localStorage.getItem(PINKEY));}catch(e){}
-  function saveCfg(){try{localStorage.setItem(PINKEY,JSON.stringify(cfg));}catch(e){}}
+  function saveCfg(){var j=JSON.stringify(cfg);try{localStorage.setItem(PINKEY,j);}catch(e){}idbPut(PINKEY,j);}
   function hashPin(pin,salt){
     if(window.crypto&&crypto.subtle&&window.TextEncoder){
       var enc=new TextEncoder();
@@ -162,7 +175,7 @@
       var f=el('button','lnk','Forgot PIN'); f.type='button';
       f.onclick=function(){
         if(confirm('This erases all saved data and removes the PIN. Continue?')){
-          try{localStorage.removeItem(KEY);localStorage.removeItem(OLD);localStorage.removeItem(PINKEY);}catch(e){}
+          try{localStorage.removeItem(KEY);localStorage.removeItem(OLD);localStorage.removeItem(PINKEY);localStorage.removeItem(METAKEY);}catch(e){}idbDel(KEY);idbDel(PINKEY);
           state=blank();cfg=null;showLock('set1',true);
         }
       };
@@ -373,15 +386,35 @@
     card.appendChild(t);
   }
 
+  function saveBackup(){
+    var json=JSON.stringify(state,null,2), name='planner-backup-'+fmt(today())+'.json';
+    var done=function(){var m=getMeta();m.backup=Date.now();setMeta(m);renderAll();};
+    try{
+      var f=new File([json],name,{type:'application/json'});
+      if(navigator.canShare&&navigator.canShare({files:[f]})){
+        navigator.share({files:[f],title:'Planner backup'}).then(done).catch(function(){});
+        return;
+      }
+    }catch(e){}
+    var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=name;
+    document.body.appendChild(a);a.click();a.remove();done();
+  }
+  function renderBackupBanner(root){
+    var has=state.people.some(function(p){return p.entries.length||Object.keys(p.days).length;});
+    if(!has) return;
+    var m=getMeta(); if(m.backup&&(!m.changed||m.backup>=m.changed)) return;
+    var c=el('div','card'); c.style.background='#fff7e6'; c.style.borderColor='#f0d9a8';
+    c.appendChild(el('div','small',m.backup?'You have changes that are not backed up yet.':'Your entries are stored only on this phone and have no backup yet.'));
+    var b=el('button','btn','Save backup to Files'); b.type='button'; b.style.marginTop='8px'; b.onclick=saveBackup;
+    c.appendChild(b); root.appendChild(c);
+  }
   function renderSettings(root){
     var c=el('div','card'); c.appendChild(el('h2','','Settings'));
     var bt=function(txt,cls,fn){var b=el('button','btn '+cls,txt);b.type='button';b.style.display='block';b.style.width='100%';b.onclick=fn;c.appendChild(b);};
     bt(cfg&&cfg.enabled?'Change PIN':'Set a PIN','ghost',function(){showLock('set1',true);});
     if(cfg&&cfg.enabled) bt('Turn off PIN','ghost',function(){if(confirm('Turn off the PIN lock?')){cfg={enabled:false};saveCfg();renderAll();}});
-    bt('Download backup','ghost',function(){
-      var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));
-      a.download='planner-backup-'+fmt(today())+'.json'; document.body.appendChild(a);a.click();a.remove();
-    });
+    bt('Save backup to Files','ghost',saveBackup);
+    var lb=getMeta().backup; c.appendChild(el('div','small',lb?'Last backup: '+new Date(lb).toLocaleString():'No backup saved yet.'));
     bt('Restore backup','ghost',function(){document.getElementById('file').click();});
     bt('Erase all data','danger',function(){if(confirm('Erase all data for all three people? This cannot be undone.')){state=blank();save();resetView();renderAll();}});
     var fi=document.createElement('input'); fi.type='file'; fi.id='file'; fi.accept='.json'; fi.hidden=true;
@@ -401,7 +434,7 @@
     if(app.hidden) return;
     var sy=window.scrollY; app.innerHTML='';
     app.appendChild(el('h1','','Planner'));
-    renderOverview(app); renderTabs(app);
+    renderBackupBanner(app); renderOverview(app); renderTabs(app);
     var p=state.people[cur], card=el('div','card'); card.style.borderTop='4px solid '+COLORS[cur];
     var nm=document.createElement('input'); nm.className='nm'; nm.value=p.name; nm.maxLength=30; nm.setAttribute('aria-label','Name');
     nm.onchange=function(){p.name=nm.value.trim()||('Person '+(cur+1));save();renderAll();};
@@ -419,10 +452,23 @@
   }
 
   // ---------- boot
-  resetView();
-  if(cfg&&cfg.enabled) showLock('enter',false);
-  else if(!cfg) showLock('set1',true);
-  else unlock();
+  function start(){
+    resetView();
+    if(cfg&&cfg.enabled) showLock('enter',false);
+    else if(!cfg) showLock('set1',true);
+    else unlock();
+  }
+  var hasLS=false; try{hasLS=!!(localStorage.getItem(KEY)||localStorage.getItem(PINKEY));}catch(e){}
+  if(hasLS) start();
+  else{
+    var started=false, go=function(){if(!started){started=true;start();}};
+    setTimeout(go,1500);
+    idbGet(PINKEY,function(c){idbGet(KEY,function(d){
+      if(c){try{localStorage.setItem(PINKEY,c);cfg=JSON.parse(c);}catch(e){}}
+      if(d){try{localStorage.setItem(KEY,d);state=load();}catch(e){}}
+      go();
+    });});
+  }
   try{if(navigator.storage&&navigator.storage.persist) navigator.storage.persist();}catch(e){}
   if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});}
 })();
