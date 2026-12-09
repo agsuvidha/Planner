@@ -387,7 +387,7 @@
   }
 
   function saveBackup(){
-    var json=JSON.stringify(state,null,2), name='planner-backup-'+fmt(today())+'.json';
+    var json=JSON.stringify(state,null,2), name='planner-backup.json';
     var done=function(){var m=getMeta();m.backup=Date.now();setMeta(m);renderAll();};
     try{
       var f=new File([json],name,{type:'application/json'});
@@ -399,9 +399,32 @@
     var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=name;
     document.body.appendChild(a);a.click();a.remove();done();
   }
+  function hasData(){return state.people.some(function(p){return p.entries.length||Object.keys(p.days).length;});}
+  var fileIn=document.createElement('input'); fileIn.type='file'; fileIn.accept='.json,application/json'; fileIn.hidden=true; document.body.appendChild(fileIn);
+  function restoreFromFile(){fileIn.click();}
+  fileIn.onchange=function(ev){
+    var f=ev.target.files[0]; if(!f) return; var r=new FileReader();
+    r.onload=function(){
+      try{
+        var d=JSON.parse(r.result); if(!d.people||d.people.length!==3) throw 0;
+        d.people.forEach(function(p){if(!p.days)p.days={};if(!p.entries)p.entries=[];});
+        if(hasData()&&!confirm('Replace the entries on this phone with the ones in this file?')) return;
+        state=d; save(); var m=getMeta(); m.backup=m.changed+1; setMeta(m);
+        resetView(); renderAll(); alert('Entries restored from the backup file.');
+      }catch(e){alert('That file is not a valid Planner backup.');}
+    };
+    r.readAsText(f); fileIn.value='';
+  };
+  function renderRestoreBanner(root){
+    if(hasData()) return;
+    var c=el('div','card'); c.style.background='#eef4ff'; c.style.borderColor='#c5d6f2';
+    c.appendChild(el('div','',"No entries found on this phone."));
+    c.appendChild(el('div','small','If you saved a backup, pick planner-backup.json from Files and your entries will be added back automatically.'));
+    var b=el('button','btn','Restore from backup file'); b.type='button'; b.style.marginTop='8px'; b.onclick=restoreFromFile;
+    c.appendChild(b); root.appendChild(c);
+  }
   function renderBackupBanner(root){
-    var has=state.people.some(function(p){return p.entries.length||Object.keys(p.days).length;});
-    if(!has) return;
+    if(!hasData()) return;
     var m=getMeta(); if(m.backup&&(!m.changed||m.backup>=m.changed)) return;
     var c=el('div','card'); c.style.background='#fff7e6'; c.style.borderColor='#f0d9a8';
     c.appendChild(el('div','small',m.backup?'You have changes that are not backed up yet.':'Your entries are stored only on this phone and have no backup yet.'));
@@ -415,17 +438,8 @@
     if(cfg&&cfg.enabled) bt('Turn off PIN','ghost',function(){if(confirm('Turn off the PIN lock?')){cfg={enabled:false};saveCfg();renderAll();}});
     bt('Save backup to Files','ghost',saveBackup);
     var lb=getMeta().backup; c.appendChild(el('div','small',lb?'Last backup: '+new Date(lb).toLocaleString():'No backup saved yet.'));
-    bt('Restore backup','ghost',function(){document.getElementById('file').click();});
+    bt('Restore from backup file','ghost',restoreFromFile);
     bt('Erase all data','danger',function(){if(confirm('Erase all data for all three people? This cannot be undone.')){state=blank();save();resetView();renderAll();}});
-    var fi=document.createElement('input'); fi.type='file'; fi.id='file'; fi.accept='.json'; fi.hidden=true;
-    fi.onchange=function(ev){
-      var f=ev.target.files[0]; if(!f) return; var r=new FileReader();
-      r.onload=function(){try{var s=JSON.parse(r.result); if(!s.people||s.people.length!==3) throw 0;
-        s.people.forEach(function(p){if(!p.days)p.days={};if(!p.entries)p.entries=[];});
-        if(confirm('Replace current data with this backup?')){state=s;save();renderAll();}}catch(e){alert('That file is not a valid backup.');}};
-      r.readAsText(f);
-    };
-    c.appendChild(fi);
     c.appendChild(el('div','note','The PIN keeps casual snoopers out. Data on the phone is not encrypted, and backup files are plain text, so keep them somewhere private.'));
     root.appendChild(c);
   }
@@ -434,7 +448,7 @@
     if(app.hidden) return;
     var sy=window.scrollY; app.innerHTML='';
     app.appendChild(el('h1','','Planner'));
-    renderBackupBanner(app); renderOverview(app); renderTabs(app);
+    renderRestoreBanner(app); renderBackupBanner(app); renderOverview(app); renderTabs(app);
     var p=state.people[cur], card=el('div','card'); card.style.borderTop='4px solid '+COLORS[cur];
     var nm=document.createElement('input'); nm.className='nm'; nm.value=p.name; nm.maxLength=30; nm.setAttribute('aria-label','Name');
     nm.onchange=function(){p.name=nm.value.trim()||('Person '+(cur+1));save();renderAll();};
