@@ -174,7 +174,8 @@
     if(mode==='enter'){
       var f=el('button','lnk','Forgot PIN'); f.type='button';
       f.onclick=function(){
-        if(confirm('This erases all saved data and removes the PIN. Continue?')){
+        var ans=prompt('Forgot PIN erases ALL saved entries and removes the PIN. Type ERASE to continue.');
+        if(ans&&ans.trim().toUpperCase()==='ERASE'){
           try{localStorage.removeItem(KEY);localStorage.removeItem(OLD);localStorage.removeItem(PINKEY);localStorage.removeItem(METAKEY);}catch(e){}idbDel(KEY);idbDel(PINKEY);
           state=blank();cfg=null;showLock('set1',true);
         }
@@ -440,6 +441,7 @@
     var lb=getMeta().backup; c.appendChild(el('div','small',lb?'Last backup: '+new Date(lb).toLocaleString():'No backup saved yet.'));
     bt('Restore from backup file','ghost',restoreFromFile);
     bt('Erase all data','danger',function(){if(confirm('Erase all data for all three people? This cannot be undone.')){state=blank();save();resetView();renderAll();}});
+    c.appendChild(el('div','small','App version 6'));
     c.appendChild(el('div','note','The PIN keeps casual snoopers out. Data on the phone is not encrypted, and backup files are plain text, so keep them somewhere private.'));
     root.appendChild(c);
   }
